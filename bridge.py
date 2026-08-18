@@ -4,6 +4,9 @@ import mysql.connector
 import pandas as pd
 from datetime import datetime, timedelta
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 # =====================================================
@@ -13,10 +16,10 @@ import os
 COM_PORT = 'COM3'
 BAUD_RATE = 9600
 
-MYSQL_HOST = "localhost"
-MYSQL_USER = "root"
-MYSQL_PASS = "***REMOVED***"
-MYSQL_DB = "rfid_attendance"
+MYSQL_HOST = os.getenv("MYSQL_HOST", "localhost")
+MYSQL_USER = os.getenv("MYSQL_USER", "root")
+MYSQL_PASS = os.getenv("MYSQL_PASS", "")
+MYSQL_DB   = os.getenv("MYSQL_DB",   "rfid_attendance")
 
 # First 1 minute = Present
 # After 1 minute = Late
@@ -39,11 +42,21 @@ def get_db_connection():
     )
 
 
+def ensure_connected(connection):
+    """Ping the DB and transparently reconnect if the connection was lost."""
+    try:
+        connection.ping(reconnect=True, attempts=3, delay=2)
+    except Exception:
+        connection = get_db_connection()
+    return connection
+
+
 try:
     db = get_db_connection()
-    cursor = db.cursor()
 
-    cursor.execute("""
+    _init_cursor = db.cursor()
+
+    _init_cursor.execute("""
         CREATE TABLE IF NOT EXISTS attendance (
             id INT AUTO_INCREMENT PRIMARY KEY,
             class_name VARCHAR(100) NOT NULL,
@@ -57,6 +70,7 @@ try:
     """)
 
     db.commit()
+    _init_cursor.close()
 
     print("Database connected successfully.")
 
@@ -90,6 +104,9 @@ except Exception as e:
 # =====================================================
 
 def auto_mark_unscanned_absent(class_name, session_date):
+    global db
+    db = ensure_connected(db)
+    cursor = db.cursor()
 
     print("\nProcessing end-of-class attendance...")
 
@@ -147,6 +164,7 @@ def auto_mark_unscanned_absent(class_name, session_date):
             absent_count += 1
 
     db.commit()
+    cursor.close()
 
     print(
         f"Automatically marked "
@@ -159,6 +177,9 @@ def auto_mark_unscanned_absent(class_name, session_date):
 # =====================================================
 
 def export_class_attendance(class_name, session_date):
+    global db
+    db = ensure_connected(db)
+    cursor = db.cursor()
 
     print(
         f"\n--- EXPORTING ATTENDANCE FOR: "
@@ -185,6 +206,7 @@ def export_class_attendance(class_name, session_date):
     )
 
     rows = cursor.fetchall()
+    cursor.close()
 
     if not rows:
         print("No attendance recorded.")
@@ -252,6 +274,9 @@ def export_class_attendance(class_name, session_date):
 # =====================================================
 
 def run_class_session():
+    global db
+    db = ensure_connected(db)
+    cursor = db.cursor()
 
     print("\n" + "=" * 50)
 
@@ -576,6 +601,8 @@ def run_class_session():
     # CLASS FINISHED
     # =============================================
 
+    cursor.close()
+
     auto_mark_unscanned_absent(
         class_name,
         session_date
@@ -633,7 +660,6 @@ except:
     pass
 
 try:
-    cursor.close()
     db.close()
 except:
     pass
